@@ -64,7 +64,13 @@
   .tile {
     background: var(--card); border: 1px solid var(--line); border-radius: 10px;
     padding: 14px 16px; border-top-width: 5px;
+    /* The boxes are buttons: clicking one shows only those cranes. */
+    font: inherit; color: inherit; text-align: left; width: 100%; cursor: pointer;
   }
+  .tile:hover { background: #f8fafc; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .tile:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 2px; }
+  .tile[aria-pressed="true"] { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .tile span { display: block; }
   .tile .count { font-size: 34px; font-weight: 700; line-height: 1.1; }
   .tile .label { font-weight: 600; }
   .tile .explain { color: var(--muted); font-size: 14px; }
@@ -76,6 +82,36 @@
 
   /* Crane list */
   h2 { font-size: 20px; margin: 28px 0 12px; }
+  .list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 28px 0 12px; }
+  .list-head h2 { margin: 0; }
+  .plain-button {
+    font: inherit; font-weight: 600; padding: 6px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid #2f6fd6; background: #fff; color: #2f6fd6;
+  }
+  .plain-button:hover { background: #eef4ff; }
+  .plain-button:disabled { opacity: .5; cursor: not-allowed; }
+  .empty { color: var(--muted); background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px 18px; }
+
+  /* How this works */
+  .howto-toggle { margin: 0 0 16px; }
+  .howto {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 4px 20px 20px; margin: 0 0 20px;
+  }
+  .howto h2 { margin-top: 18px; }
+  .howto h3 { font-size: 17px; margin: 22px 0 8px; }
+  .howto ol { margin: 0; padding-left: 1.4em; }
+  .howto li { margin-bottom: 4px; }
+  .table-wrap { overflow-x: auto; }
+  .rules { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .rules th, .rules td { text-align: left; vertical-align: top; padding: 8px 10px;
+    border-bottom: 1px solid var(--line); }
+  .rules th { color: var(--muted); font-size: 14px; white-space: nowrap; }
+  .rules tr.extra td { background: #f8fafc; }
+  .rules .badge { margin-left: 0; display: inline-block; }
+  .unknown-box { margin-top: 16px; padding: 12px 16px; border-radius: 8px;
+    background: var(--mon-bg); border: 1px solid #f0d58c; }
   .crane {
     background: var(--card); border: 1px solid var(--line); border-radius: 10px;
     border-left: 6px solid var(--line);
@@ -110,7 +146,7 @@
   }
   @media print {
     body { background: #fff; }
-    .loader, .message.notice { display: none !important; }
+    .loader, .message.notice, .howto-toggle, .plain-button { display: none !important; }
     .crane, .tile { break-inside: avoid; }
   }
 </style>
@@ -119,6 +155,28 @@
 <main>
   <h1>Crane status overview</h1>
   <p class="intro">Shows the current condition of every crane, based on its most recent service visit.</p>
+
+  <button type="button" class="plain-button howto-toggle" id="howtoButton"
+          aria-expanded="false" aria-controls="howto">How this works</button>
+  <section class="howto" id="howto" hidden aria-labelledby="howtoTitle">
+    <h2 id="howtoTitle">How this works</h2>
+    <ol id="howtoSteps">
+      <li>The page reads the service report file you chose.</li>
+      <li>Only each crane's <strong>latest visit</strong> counts. Older visits are ignored.</li>
+      <li>Each check on that visit is compared with the rules in the table below.</li>
+      <li id="howtoStepStatus">The most serious result decides the crane's status.</li>
+    </ol>
+
+    <h3>The rules</h3>
+    <p>This table is read straight from the rules file the page uses, so it always matches the real rules.</p>
+    <div class="table-wrap">
+      <table class="rules">
+        <thead><tr><th>Check</th><th>Result</th><th>Status</th><th>Reason</th><th>Next step</th></tr></thead>
+        <tbody id="rulesBody"></tbody>
+      </table>
+    </div>
+    <div class="unknown-box" id="unknownBox"></div>
+  </section>
 
   <div class="loader" id="loader">
     <button type="button" id="exampleButton" class="secondary">Load example data</button>
@@ -130,15 +188,19 @@
 
   <div id="results" hidden>
     <section class="overview" aria-label="Fleet overview">
-      <div class="tile act"><div class="count" id="countAct">0</div><div class="label">Act now</div><div class="explain">Stop using until fixed</div></div>
-      <div class="tile mon"><div class="count" id="countMon">0</div><div class="label">Monitor</div><div class="explain">Safe to use, check again soon</div></div>
-      <div class="tile ok"><div class="count" id="countOk">0</div><div class="label">OK</div><div class="explain">No action needed</div></div>
-      <div class="tile all"><div class="count" id="countAll">0</div><div class="label">Total cranes</div><div class="explain">In this file</div></div>
+      <button type="button" class="tile act" data-filter="Act now" aria-pressed="false"><span class="count" id="countAct">0</span><span class="label">Act now</span><span class="explain">Stop using until fixed</span></button>
+      <button type="button" class="tile mon" data-filter="Monitor" aria-pressed="false"><span class="count" id="countMon">0</span><span class="label">Monitor</span><span class="explain">Safe to use, check again soon</span></button>
+      <button type="button" class="tile ok" data-filter="OK" aria-pressed="false"><span class="count" id="countOk">0</span><span class="label">OK</span><span class="explain">No action needed</span></button>
+      <button type="button" class="tile all" data-filter="" aria-pressed="false"><span class="count" id="countAll">0</span><span class="label">Total cranes</span><span class="explain">In this file</span></button>
     </section>
     <p class="asof" id="asof"></p>
 
-    <h2>All cranes, most urgent first</h2>
+    <div class="list-head">
+      <h2 id="listHeading">All cranes, most urgent first</h2>
+      <button type="button" class="plain-button" id="showAllButton" hidden>Show all cranes</button>
+    </div>
     <div id="craneList"></div>
+    <p class="empty" id="emptyNote" hidden>No cranes have this status.</p>
   </div>
 </main>
 
@@ -195,6 +257,7 @@ function render(reports, skipped, fileName) {
   for (const { report: r, result } of cranes) {
     const cls = STATUS_CLASS[result.status];
     const card = el("article", "crane " + cls);
+    card.dataset.status = result.status;
 
     const head = el("div", "crane-head");
     head.append(
@@ -226,8 +289,91 @@ function render(reports, skipped, fileName) {
     showMessage("notice", `${skipped} row${skipped > 1 ? "s were" : " was"} left out ` +
       "because the crane ID or date was missing or not written as YYYY-MM-DD.");
   }
+  setFilter("");   // a new file always starts with all cranes showing
   document.getElementById("results").hidden = false;
 }
+
+// ---------- Showing only one status ----------
+
+// status is "Act now", "Monitor" or "OK", or "" for all cranes.
+function setFilter(status) {
+  const cards = [...document.querySelectorAll("#craneList .crane")];
+  let shown = 0;
+  for (const card of cards) {
+    card.hidden = status !== "" && card.dataset.status !== status;
+    if (!card.hidden) shown++;
+  }
+  document.querySelectorAll(".tile").forEach(tile =>
+    tile.setAttribute("aria-pressed", String(status !== "" && tile.dataset.filter === status)));
+
+  document.getElementById("listHeading").textContent = status === ""
+    ? "All cranes, most urgent first"
+    : `${status}: ${shown} crane${shown === 1 ? "" : "s"}`;
+  document.getElementById("showAllButton").hidden = status === "";
+  document.getElementById("emptyNote").hidden = shown > 0;
+}
+
+document.querySelectorAll(".tile").forEach(tile =>
+  tile.addEventListener("click", () => setFilter(tile.dataset.filter)));
+document.getElementById("showAllButton").addEventListener("click", () => setFilter(""));
+
+// ---------- How this works ----------
+
+function statusBadge(status) {
+  return el("span", "badge " + STATUS_CLASS[status], status);
+}
+
+// Builds the explanation and the rules table straight from crane_rules.js,
+// so nothing here is typed in twice.
+function buildHowItWorks() {
+  const [first, second, third] = STATUS_ORDER;
+  document.getElementById("howtoStepStatus").replaceChildren(
+    "The most serious result decides the crane's status: ",
+    el("strong", "", first), " beats ", el("strong", "", second), ", and ",
+    el("strong", "", second), " beats ", el("strong", "", third), ". " +
+    "All reasons are listed, and the next step comes from the most serious problem. " +
+    "If two problems are equally serious, the one higher in the table wins.");
+
+  const body = document.getElementById("rulesBody");
+  const addRow = (cells, extra) => {
+    const tr = el("tr", extra ? "extra" : "");
+    cells.forEach(c => {
+      const td = el("td");
+      if (typeof c === "string") td.textContent = c; else td.append(c);
+      tr.append(td);
+    });
+    body.append(tr);
+  };
+
+  for (const rule of STATUS_RULES) {
+    addRow([CHECK_NAMES[rule.check] || rule.check, rule.result,
+            statusBadge(rule.status), rule.reason, rule.nextStep]);
+  }
+
+  const quoted = list => list.map(r => `"${r}"`).join(" or ");
+  addRow(["Any check", quoted(OK_RESULTS), statusBadge("OK"),
+          "This check is fine.",
+          `If every check is fine: ${ALL_CLEAR.nextStep}`], true);
+
+  const firstCheck = Object.values(CHECK_NAMES)[0];
+  addRow(["Any check", "Anything else, or missing", statusBadge(UNKNOWN_RESULT.status),
+          `For example: ${UNKNOWN_RESULT.reason(firstCheck, "")}`,
+          UNKNOWN_RESULT.nextStep], true);
+
+  document.getElementById("unknownBox").replaceChildren(
+    el("strong", "", "Unknown results are never shown as OK. "),
+    "If a result is not one the page knows, such as a typo, an empty cell or a missing check, " +
+    "the crane gets ", statusBadge(UNKNOWN_RESULT.status),
+    " instead, so that a person checks it.");
+}
+
+const howtoButton = document.getElementById("howtoButton");
+howtoButton.addEventListener("click", () => {
+  const section = document.getElementById("howto");
+  section.hidden = !section.hidden;
+  howtoButton.setAttribute("aria-expanded", String(!section.hidden));
+  howtoButton.textContent = section.hidden ? "How this works" : "Hide how this works";
+});
 
 function showMessage(kind, text) {
   const box = document.getElementById("message");
@@ -316,6 +462,12 @@ fileInput.addEventListener("change", () => { loadFile(fileInput.files[0]); fileI
   if (type === "drop" || !e.relatedTarget) loader.classList.remove("dragging");
 }));
 document.addEventListener("drop", e => loadFile(e.dataTransfer.files[0]));
+
+if (RULES_LOADED) {
+  buildHowItWorks();
+} else {
+  howtoButton.disabled = true;
+}
 
 if (!RULES_LOADED) {
   showMessage("error", "The rules file crane_rules.js is missing. " +
