@@ -14,6 +14,8 @@ A learning demo that reads fictional service reports for a fleet of industrial o
 | `tests.html` | Runs the rules on 5 fixed test cases and shows PASS or FAIL. |
 | `CLAUDE.md` | These house rules. |
 | `.gitignore` | Tells git which files never to save (Finder's hidden `.DS_Store` files). |
+| `index.html` | Start page for the online version (GitHub Pages). Sends visitors straight on to `crane_status.html`. |
+| `.nojekyll` | Empty file. Tells GitHub Pages to publish the files exactly as they are. |
 
 `crane_rules.js`, `crane_status.html` and `tests.html` must stay in the same folder. Both pages load the rules from `crane_rules.js`.
 
