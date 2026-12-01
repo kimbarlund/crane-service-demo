@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crane status rules – tests</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d232b; --muted: #5b6573; --line: #dde2e8; --page: #f5f7f9; --card: #fff;
+    --fail: #b42318; --fail-bg: #fdecea;
+    --pass: #1e6b3a; --pass-bg: #e6f4ea;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink); background: var(--page);
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .intro { color: var(--muted); margin: 0 0 24px; }
+  .summary {
+    padding: 16px 20px; border-radius: 10px; border: 1px solid;
+    font-size: 20px; font-weight: 700; margin-bottom: 24px;
+  }
+  .summary.pass { background: var(--pass-bg); border-color: #a9d8b8; color: var(--pass); }
+  .summary.fail { background: var(--fail-bg); border-color: #f1b5ae; color: var(--fail); }
+  .test {
+    background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--line);
+    border-radius: 10px; padding: 16px 18px; margin-bottom: 12px;
+  }
+  .test.pass { border-left-color: var(--pass); }
+  .test.fail { border-left-color: var(--fail); }
+  .test-head { display: flex; align-items: baseline; gap: 12px; }
+  .test-title { font-weight: 700; font-size: 17px; }
+  .verdict {
+    margin-left: auto; font-weight: 700; font-size: 14px; letter-spacing: .04em;
+    padding: 3px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .test.pass .verdict { background: var(--pass-bg); color: var(--pass); }
+  .test.fail .verdict { background: var(--fail-bg); color: var(--fail); }
+  .test dl { margin: 10px 0 0; display: grid; grid-template-columns: 8em 1fr; gap: 4px 12px; }
+  .test dt { font-weight: 600; color: var(--muted); }
+  .test dd { margin: 0; }
+  .why-failed { margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+    background: var(--fail-bg); color: var(--fail); font-weight: 600; }
+  @media (max-width: 600px) { .test dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Crane status rules – tests</h1>
+  <p class="intro">Runs the rules from <strong>crane_rules.js</strong> (the same file the status page uses)
+    on fixed test cases and checks that each crane gets the right status.</p>
+  <div class="summary" id="summary">Running tests…</div>
+  <div id="list"></div>
+</main>
+
+<!-- The same rules file that crane_status.html uses. Not a copy. -->
+<script src="crane_rules.js"></script>
+<script>
+/* =====================================================================
+   TEST CASES
+   Each test is a few lines of a service report file, written exactly
+   like crane_service_reports.csv. The test runs them through the same
+   steps as the status page: read the file, keep each crane's latest
+   visit, apply the rules.
+   ===================================================================== */
+
+const HEADER = "report_date,crane_id,crane_type,manufacturer,capacity_tons,operating_hours," +
+               "rope_chain_condition,brake_check,hook_condition,limit_switch_check,technician_note";
+
+// Finds the next step a rule gives, straight from the rules file,
+// so rewording a next step does not break the tests.
+function ruleNextStep(check, result) {
+  const rule = STATUS_RULES.find(r => r.check === check && r.result === result);
+  if (!rule) throw new Error(`The rules file has no rule for ${check} = "${result}".`);
+  return rule.nextStep;
+}
+
+const TESTS = [
+  {
+    title: "Brake needs adjusting",
+    description: "One visit. Brake: Adjustment needed. Everything else fine.",
+    csv: ["2026-03-01,T-01,Chain hoist,Testco,1.0,1000,Good,Adjustment needed,Good,Pass,Test"],
+    expected: () => ({ status: "Monitor" }),
+  },
+  {
+    title: "Damaged hook and worn chain",
+    description: "One visit. Hook: Damaged - replace. Rope or chain: Minor wear.",
+    csv: ["2026-03-01,T-02,Chain hoist,Testco,1.0,1000,Minor wear,Pass,Damaged - replace,Pass,Test"],
+    expected: () => ({ status: "Act now",
+                       nextStep: ruleNextStep("hook_condition", "Damaged - replace"),
+                       nextStepLabel: "the hook" }),
+  },
+  {
+    title: "Brake failed, then fixed",
+    description: "Two visits. First visit: Brake Fail. Later visit: all checks pass.",
+    csv: ["2026-02-01,T-03,Wire rope hoist,Testco,5.0,1000,Good,Fail,Good,Pass,First visit",
+          "2026-06-01,T-03,Wire rope hoist,Testco,5.0,1400,Good,Pass,Good,Pass,Later visit"],
+    expected: () => ({ status: "OK" }),
+  },
+  {
+    title: "Unknown brake result",
+    description: "One visit. Brake result is written as \"Bent\", which the rules don't know.",
+    csv: ["2026-03-01,T-04,Chain hoist,Testco,1.0,1000,Good,Bent,Good,Pass,Test"],
+    expected: () => ({ status: "Monitor",
+                       nextStep: UNKNOWN_RESULT.nextStep,
+                       nextStepLabel: "asking the technician" }),
+  },
+  {
+    title: "Everything fine",
+    description: "One visit. All checks pass.",
+    csv: ["2026-03-01,T-05,Chain hoist,Testco,1.0,1000,Good,Pass,Good,Pass,Test"],
+    expected: () => ({ status: "OK" }),
+  },
+];
+/* ========================= END OF TEST CASES ======================== */
+
+
+// Runs one test and returns { pass, actual, problems }.
+function runTest(test) {
+  const expected = test.expected();
+  const { reports } = toReports(parseCsv([HEADER, ...test.csv].join("\n")));
+  const cranes = latestPerCrane(reports);
+  if (cranes.length !== 1) {
+    return { pass: false, expected, actual: null,
+             problems: [`Expected 1 crane, but the rules found ${cranes.length}.`] };
+  }
+  const actual = assess(cranes[0]);
+  const problems = [];
+  if (actual.status !== expected.status) {
+    problems.push(`Expected ${expected.status}, but the rules gave ${actual.status}.`);
+  }
+  if (expected.nextStep && actual.nextStep !== expected.nextStep) {
+    problems.push(`Expected the next step to be about ${expected.nextStepLabel}, ` +
+                  `but it was: "${actual.nextStep}"`);
+  }
+  return { pass: problems.length === 0, expected, actual, problems };
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function runAllTests() {
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  let passed = 0;
+
+  TESTS.forEach((test, i) => {
+    let result;
+    try {
+      result = runTest(test);
+    } catch (err) {
+      result = { pass: false, expected: null, actual: null,
+                 problems: ["The test could not run: " + err.message] };
+    }
+    if (result.pass) passed++;
+
+    const card = el("article", "test " + (result.pass ? "pass" : "fail"));
+    const head = el("div", "test-head");
+    head.append(el("span", "test-title", `Test ${i + 1}: ${test.title}`),
+                el("span", "verdict", result.pass ? "PASS" : "FAIL"));
+    card.append(head);
+
+    const dl = el("dl");
+    const row = (label, text) => { dl.append(el("dt", "", label), el("dd", "", text)); };
+    row("Situation", test.description);
+    if (result.expected) {
+      row("Should be", result.expected.status +
+        (result.expected.nextStep ? `, with a next step about ${result.expected.nextStepLabel}` : ""));
+    }
+    if (result.actual) {
+      row("Rules gave", result.actual.status);
+      row("Next step", result.actual.nextStep);
+    }
+    card.append(dl);
+
+    if (!result.pass) card.append(el("div", "why-failed", result.problems.join(" ")));
+    list.append(card);
+  });
+
+  const summary = document.getElementById("summary");
+  const failed = TESTS.length - passed;
+  summary.className = "summary " + (failed ? "fail" : "pass");
+  summary.textContent = failed
+    ? `${failed} of ${TESTS.length} tests failed. See the red boxes below.`
+    : `All ${TESTS.length} tests passed.`;
+}
+
+if (typeof assess === "function") {
+  runAllTests();
+} else {
+  const summary = document.getElementById("summary");
+  summary.className = "summary fail";
+  summary.textContent = "The rules file crane_rules.js is missing. " +
+    "Keep it in the same folder as this page, then open the page again.";
+}
+</script>
+</body>
+</html>

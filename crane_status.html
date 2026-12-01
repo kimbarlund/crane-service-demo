@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crane status overview</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d232b;
+    --muted: #5b6573;
+    --line: #dde2e8;
+    --page: #f5f7f9;
+    --card: #ffffff;
+    --act: #b42318;   --act-bg: #fdecea;
+    --mon: #8a5300;   --mon-bg: #fff3d6;
+    --ok:  #1e6b3a;   --ok-bg:  #e6f4ea;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--page);
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .intro { color: var(--muted); margin: 0 0 24px; }
+
+  /* File picker / drop area */
+  .loader {
+    border: 2px dashed #b8c1cc;
+    border-radius: 10px;
+    background: var(--card);
+    padding: 20px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+  }
+  .loader.dragging { border-color: #2f6fd6; background: #eef4ff; }
+  .loader button {
+    font: inherit; font-weight: 600;
+    padding: 10px 18px; border-radius: 8px;
+    border: 1px solid #2f6fd6; background: #2f6fd6; color: #fff; cursor: pointer;
+  }
+  .loader button:hover { background: #255bb3; }
+  .loader .hint { color: var(--muted); }
+  .loader .filename { font-weight: 600; }
+
+  .message {
+    margin-top: 16px; padding: 12px 16px; border-radius: 8px;
+    border: 1px solid; display: none;
+  }
+  .message.show { display: block; }
+  .message.error { background: var(--act-bg); border-color: #f1b5ae; color: var(--act); }
+  .message.notice { background: #eef1f5; border-color: var(--line); color: var(--muted); }
+
+  /* Fleet overview */
+  .overview {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+    margin: 28px 0 8px;
+  }
+  .tile {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; border-top-width: 5px;
+  }
+  .tile .count { font-size: 34px; font-weight: 700; line-height: 1.1; }
+  .tile .label { font-weight: 600; }
+  .tile .explain { color: var(--muted); font-size: 14px; }
+  .tile.act { border-top-color: var(--act); } .tile.act .count { color: var(--act); }
+  .tile.mon { border-top-color: var(--mon); } .tile.mon .count { color: var(--mon); }
+  .tile.ok  { border-top-color: var(--ok);  } .tile.ok  .count { color: var(--ok);  }
+  .tile.all { border-top-color: #8a96a5; }
+  .asof { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+
+  /* Crane list */
+  h2 { font-size: 20px; margin: 28px 0 12px; }
+  .crane {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    border-left: 6px solid var(--line);
+    padding: 16px 18px; margin-bottom: 12px;
+  }
+  .crane.act { border-left-color: var(--act); }
+  .crane.mon { border-left-color: var(--mon); }
+  .crane.ok  { border-left-color: var(--ok); }
+  .crane-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+  .crane-id { font-size: 19px; font-weight: 700; }
+  .crane-facts { color: var(--muted); }
+  .badge {
+    margin-left: auto; font-weight: 700; font-size: 14px;
+    padding: 3px 12px; border-radius: 999px; white-space: nowrap;
+  }
+  .badge.act { background: var(--act-bg); color: var(--act); }
+  .badge.mon { background: var(--mon-bg); color: var(--mon); }
+  .badge.ok  { background: var(--ok-bg);  color: var(--ok);  }
+  .crane dl { margin: 12px 0 0; display: grid; grid-template-columns: 9.5em 1fr; gap: 6px 12px; }
+  .crane dt { font-weight: 600; color: var(--muted); }
+  .crane dd { margin: 0; }
+  .crane dd ul { margin: 0; padding-left: 1.1em; }
+  .next-step { font-weight: 600; }
+  .note { font-style: italic; }
+  .checks { font-size: 14px; color: var(--muted); }
+
+  @media (max-width: 700px) {
+    .overview { grid-template-columns: repeat(2, 1fr); }
+    .crane dl { grid-template-columns: 1fr; }
+    .crane dt { margin-top: 6px; }
+    .badge { margin-left: 0; }
+  }
+  @media print {
+    body { background: #fff; }
+    .loader, .message.notice { display: none !important; }
+    .crane, .tile { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Crane status overview</h1>
+  <p class="intro">Shows the current condition of every crane, based on its most recent service visit.</p>
+
+  <div class="loader" id="loader">
+    <button type="button" id="chooseButton">Choose CSV file</button>
+    <span class="hint" id="loaderHint">or drag the file <strong>crane_service_reports.csv</strong> onto this box.</span>
+    <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
+  </div>
+  <div class="message" id="message" role="alert"></div>
+
+  <div id="results" hidden>
+    <section class="overview" aria-label="Fleet overview">
+      <div class="tile act"><div class="count" id="countAct">0</div><div class="label">Act now</div><div class="explain">Stop using until fixed</div></div>
+      <div class="tile mon"><div class="count" id="countMon">0</div><div class="label">Monitor</div><div class="explain">Safe to use, check again soon</div></div>
+      <div class="tile ok"><div class="count" id="countOk">0</div><div class="label">OK</div><div class="explain">No action needed</div></div>
+      <div class="tile all"><div class="count" id="countAll">0</div><div class="label">Total cranes</div><div class="explain">In this file</div></div>
+    </section>
+    <p class="asof" id="asof"></p>
+
+    <h2>All cranes, most urgent first</h2>
+    <div id="craneList"></div>
+  </div>
+</main>
+
+<!-- The rules live in crane_rules.js, shared with tests.html. -->
+<script src="crane_rules.js"></script>
+<script>
+// True when crane_rules.js was found and loaded.
+const RULES_LOADED = typeof assess === "function";
+
+const STATUS_CLASS = { "Act now": "act", "Monitor": "mon", "OK": "ok" };
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+// ---------- Showing the results ----------
+
+function formatDate(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1] || "?"} ${y}`;
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function addRow(dl, label, content) {
+  dl.append(el("dt", "", label));
+  const dd = el("dd");
+  if (typeof content === "string") dd.textContent = content; else dd.append(content);
+  dl.append(dd);
+  return dd;
+}
+
+function render(reports, skipped, fileName) {
+  const cranes = latestPerCrane(reports).map(r => ({ report: r, result: assess(r) }));
+  cranes.sort((a, b) =>
+    STATUS_ORDER.indexOf(a.result.status) - STATUS_ORDER.indexOf(b.result.status) ||
+    a.report.crane_id.localeCompare(b.report.crane_id, "en", { numeric: true }));
+
+  const count = s => cranes.filter(c => c.result.status === s).length;
+  document.getElementById("countAct").textContent = count("Act now");
+  document.getElementById("countMon").textContent = count("Monitor");
+  document.getElementById("countOk").textContent  = count("OK");
+  document.getElementById("countAll").textContent = cranes.length;
+
+  const newest = reports.reduce((m, r) => r.report_date > m ? r.report_date : m, "");
+  document.getElementById("asof").textContent =
+    `Based on ${reports.length} service reports from ${fileName}. ` +
+    `Each crane's status comes from its latest visit. Newest report: ${formatDate(newest)}.`;
+
+  const list = document.getElementById("craneList");
+  list.replaceChildren();
+  for (const { report: r, result } of cranes) {
+    const cls = STATUS_CLASS[result.status];
+    const card = el("article", "crane " + cls);
+
+    const head = el("div", "crane-head");
+    head.append(
+      el("span", "crane-id", r.crane_id),
+      el("span", "crane-facts",
+        `${r.crane_type} · ${r.manufacturer} · ${r.capacity_tons} tonnes · ` +
+        `${Number(r.operating_hours).toLocaleString("en-US")} operating hours`),
+      el("span", "badge " + cls, result.status));
+    card.append(head);
+
+    const dl = el("dl");
+    addRow(dl, "Last visit", formatDate(r.report_date));
+    if (result.reasons.length === 1) {
+      addRow(dl, "Why", result.reasons[0]);
+    } else {
+      const ul = el("ul");
+      result.reasons.forEach(t => ul.append(el("li", "", t)));
+      addRow(dl, "Why", ul);
+    }
+    addRow(dl, "Next step", el("span", "next-step", result.nextStep));
+    if (r.technician_note) addRow(dl, "Technician's note", el("span", "note", r.technician_note));
+    addRow(dl, "Check results", el("span", "checks",
+      Object.entries(CHECK_NAMES).map(([k, name]) => `${name}: ${r[k] || "missing"}`).join(" · ")));
+    card.append(dl);
+    list.append(card);
+  }
+
+  if (skipped) {
+    showMessage("notice", `${skipped} row${skipped > 1 ? "s were" : " was"} left out ` +
+      "because the crane ID or date was missing or not written as YYYY-MM-DD.");
+  }
+  document.getElementById("results").hidden = false;
+}
+
+function showMessage(kind, text) {
+  const box = document.getElementById("message");
+  box.className = "message show " + kind;
+  box.textContent = text;
+}
+function clearMessage() {
+  document.getElementById("message").className = "message";
+}
+
+// Reads CSV text and updates the page. Used by both the button and drag-and-drop.
+function loadCsvText(text, fileName) {
+  clearMessage();
+  try {
+    const { reports, skipped } = toReports(parseCsv(text));
+    render(reports, skipped, fileName);
+    document.getElementById("chooseButton").textContent = "Choose another file";
+    const hint = document.getElementById("loaderHint");
+    hint.replaceChildren("Showing ", el("span", "filename", fileName), ".");
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+// Shows an error and clears any earlier results, so old data is never
+// shown next to a failed file.
+function showError(text) {
+  document.getElementById("results").hidden = true;
+  document.getElementById("chooseButton").textContent = "Choose CSV file";
+  document.getElementById("loaderHint").replaceChildren(
+    "or drag the file ", el("strong", "", "crane_service_reports.csv"), " onto this box.");
+  showMessage("error", text);
+}
+
+function loadFile(file) {
+  if (!file) return;
+  if (!/\.csv$/i.test(file.name)) {
+    showError(`"${file.name}" is not a CSV file. Please choose crane_service_reports.csv.`);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => loadCsvText(reader.result, file.name);
+  reader.onerror = () => showError("The file could not be read. Please try again.");
+  reader.readAsText(file);
+}
+
+// ---------- Button and drag-and-drop ----------
+
+const fileInput = document.getElementById("fileInput");
+const loader = document.getElementById("loader");
+document.getElementById("chooseButton").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { loadFile(fileInput.files[0]); fileInput.value = ""; });
+
+// Dropping anywhere on the page works; the box lights up while dragging.
+["dragenter", "dragover"].forEach(type => document.addEventListener(type, e => {
+  e.preventDefault(); loader.classList.add("dragging");
+}));
+["dragleave", "drop"].forEach(type => document.addEventListener(type, e => {
+  e.preventDefault();
+  if (type === "drop" || !e.relatedTarget) loader.classList.remove("dragging");
+}));
+document.addEventListener("drop", e => loadFile(e.dataTransfer.files[0]));
+
+if (!RULES_LOADED) {
+  showMessage("error", "The rules file crane_rules.js is missing. " +
+    "Keep it in the same folder as this page, then open the page again.");
+  document.getElementById("chooseButton").disabled = true;
+}
+</script>
+</body>
+</html>

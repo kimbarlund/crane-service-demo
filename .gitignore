@@ -1,0 +1,4 @@
+# Files git should never save.
+
+# Hidden file that Finder creates in folders. Not part of the project.
+.DS_Store
