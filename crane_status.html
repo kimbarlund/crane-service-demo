@@ -42,6 +42,9 @@
     border: 1px solid #2f6fd6; background: #2f6fd6; color: #fff; cursor: pointer;
   }
   .loader button:hover { background: #255bb3; }
+  .loader button.secondary { background: #fff; color: #2f6fd6; }
+  .loader button.secondary:hover { background: #eef4ff; }
+  .loader button:disabled { opacity: .5; cursor: not-allowed; }
   .loader .hint { color: var(--muted); }
   .loader .filename { font-weight: 600; }
 
@@ -118,6 +121,7 @@
   <p class="intro">Shows the current condition of every crane, based on its most recent service visit.</p>
 
   <div class="loader" id="loader">
+    <button type="button" id="exampleButton" class="secondary">Load example data</button>
     <button type="button" id="chooseButton">Choose CSV file</button>
     <span class="hint" id="loaderHint">or drag the file <strong>crane_service_reports.csv</strong> onto this box.</span>
     <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
@@ -270,7 +274,33 @@ function loadFile(file) {
   reader.readAsText(file);
 }
 
-// ---------- Button and drag-and-drop ----------
+// ---------- Example data ----------
+
+// The example file sits in the same folder as this page. Loading it only
+// works when the page comes from a web server (for example GitHub Pages).
+// Browsers block it when the page is opened by double-clicking in Finder.
+const EXAMPLE_FILE = "crane_service_reports.csv";
+
+async function loadExampleData() {
+  const button = document.getElementById("exampleButton");
+  button.disabled = true;
+  try {
+    const response = await fetch(EXAMPLE_FILE, { cache: "no-store" });
+    if (!response.ok) throw new Error("not found");
+    loadCsvText(await response.text(), EXAMPLE_FILE + " (example data)");
+  } catch (err) {
+    showError("The example data could not be loaded. This usually happens when the page " +
+      "is opened straight from a folder on your computer, for example by double-clicking it " +
+      "in Finder, because the browser blocks it for safety. Use \"Choose CSV file\" instead " +
+      "and pick " + EXAMPLE_FILE + ".");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---------- Buttons and drag-and-drop ----------
+
+document.getElementById("exampleButton").addEventListener("click", loadExampleData);
 
 const fileInput = document.getElementById("fileInput");
 const loader = document.getElementById("loader");
@@ -291,6 +321,7 @@ if (!RULES_LOADED) {
   showMessage("error", "The rules file crane_rules.js is missing. " +
     "Keep it in the same folder as this page, then open the page again.");
   document.getElementById("chooseButton").disabled = true;
+  document.getElementById("exampleButton").disabled = true;
 }
 </script>
 </body>
