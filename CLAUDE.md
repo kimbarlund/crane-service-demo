@@ -10,7 +10,7 @@ A learning demo that reads fictional service reports for a fleet of industrial o
 |---|---|
 | `crane_service_reports.csv` | 30 fictional service reports (the data). |
 | `crane_rules.js` | The only copy of the status rules, plus the code that reads the data and applies the rules. |
-| `crane_status.html` | The status page: choose the CSV (or click "Load example data", which only works when the page comes from a web server), see the fleet overview and each crane's status. Click a status box to show only those cranes. "How this works" explains the steps and shows the rules as a table built from `crane_rules.js`. |
+| `crane_status.html` | The status page: choose the CSV (or click "Load example data", which only works when the page comes from a web server), see the fleet overview and each crane's status. Click a status box to show only those cranes. "Show visit history" on a crane lists all its visits, newest first (the status still comes only from the latest visit). "Print work list" prints all Act now and Monitor cranes, most urgent first, readable in black and white. "How this works" explains the steps and shows the rules as a table built from `crane_rules.js`. |
 | `tests.html` | Runs the rules on 5 fixed test cases and shows PASS or FAIL. |
 | `CLAUDE.md` | These house rules. |
 | `.gitignore` | Tells git which files never to save (Finder's hidden `.DS_Store` files). |

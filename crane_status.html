@@ -138,6 +138,36 @@
   .note { font-style: italic; }
   .checks { font-size: 14px; color: var(--muted); }
 
+  /* Visit history inside a crane card */
+  .history-button { margin-top: 12px; font-size: 14px; }
+  .history { margin: 12px 0 0; padding: 0; list-style: none;
+    border-left: 2px solid var(--line); margin-left: 6px; }
+  .history li { position: relative; padding: 0 0 14px 18px; }
+  .history li:last-child { padding-bottom: 2px; }
+  .history li::before { content: ""; position: absolute; left: -7px; top: 6px;
+    width: 12px; height: 12px; border-radius: 50%; background: var(--card);
+    border: 2px solid #8a96a5; }
+  .history li.act::before { border-color: var(--act); background: var(--act); }
+  .history li.mon::before { border-color: var(--mon); background: var(--mon-bg); }
+  .history li.ok::before  { border-color: var(--ok); }
+  .history .visit-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .history .visit-date { font-weight: 700; }
+  .history .badge { margin-left: 0; font-size: 13px; padding: 1px 10px; }
+  .history .latest-tag { font-size: 13px; color: var(--muted); }
+  .history .only-visit { color: var(--muted); font-size: 14px; padding-left: 18px; }
+
+  /* Printable work list: never shown on screen, only when printed with the button */
+  #workList { display: none; }
+  .work-table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  .work-table th, .work-table td { text-align: left; vertical-align: top;
+    padding: 6px 8px; border: 1px solid #000; }
+  .work-table th { background: #eee; }
+  .work-table tr { break-inside: avoid; }
+  .work-table tr.act td:first-child { border-left: 5px solid #000; }
+  .work-table .work-status { font-weight: 700; white-space: nowrap; }
+  .work-table ul { margin: 0; padding-left: 1.1em; }
+  .work-meta { margin: 0 0 12px; font-size: 10pt; }
+
   @media (max-width: 700px) {
     .overview { grid-template-columns: repeat(2, 1fr); }
     .crane dl { grid-template-columns: 1fr; }
@@ -148,6 +178,12 @@
     body { background: #fff; }
     .loader, .message.notice, .howto-toggle, .plain-button { display: none !important; }
     .crane, .tile { break-inside: avoid; }
+
+    /* "Print work list": print only the work list, in plain black and white. */
+    body.print-worklist { color: #000; font-size: 11pt; }
+    body.print-worklist main { display: none !important; }
+    body.print-worklist #workList { display: block; }
+    #workList h1 { font-size: 18pt; margin: 0 0 4px; }
   }
 </style>
 </head>
@@ -198,11 +234,15 @@
     <div class="list-head">
       <h2 id="listHeading">All cranes, most urgent first</h2>
       <button type="button" class="plain-button" id="showAllButton" hidden>Show all cranes</button>
+      <button type="button" class="plain-button" id="printButton">Print work list</button>
     </div>
     <div id="craneList"></div>
     <p class="empty" id="emptyNote" hidden>No cranes have this status.</p>
   </div>
 </main>
+
+<!-- Filled in by the "Print work list" button. Only visible on paper. -->
+<section id="workList" aria-hidden="true"></section>
 
 <!-- The rules live in crane_rules.js, shared with tests.html. -->
 <script src="crane_rules.js"></script>
@@ -235,8 +275,67 @@ function addRow(dl, label, content) {
   return dd;
 }
 
+// All visits for each crane, newest first. If two visits share a date, the one
+// further down the file counts as newer, the same tie-break latestPerCrane()
+// uses, so the top visit is always the one that sets the current status.
+function historyPerCrane(reports) {
+  const history = new Map();
+  reports.forEach((r, fileOrder) => {
+    if (!history.has(r.crane_id)) history.set(r.crane_id, []);
+    history.get(r.crane_id).push({ report: r, fileOrder });
+  });
+  for (const visits of history.values()) {
+    visits.sort((a, b) =>
+      b.report.report_date.localeCompare(a.report.report_date) || b.fileOrder - a.fileOrder);
+  }
+  return history;
+}
+
+function checkResultsText(r) {
+  return Object.entries(CHECK_NAMES).map(([k, name]) => `${name}: ${r[k] || "missing"}`).join(" · ");
+}
+
+// Builds the "Show visit history" button and the timeline it opens.
+// The history only shows old visits. It never changes the crane's status.
+function buildHistory(card, visits) {
+  const button = el("button", "plain-button history-button",
+    `Show visit history (${visits.length} visit${visits.length === 1 ? "" : "s"})`);
+  button.type = "button";
+  button.setAttribute("aria-expanded", "false");
+
+  const box = el("div");
+  box.hidden = true;
+  const ol = el("ol", "history");
+  visits.forEach(({ report: v }, i) => {
+    const result = assess(v);
+    const li = el("li", STATUS_CLASS[result.status]);
+    const head = el("div", "visit-head");
+    head.append(el("span", "visit-date", formatDate(v.report_date)),
+      el("span", "badge " + STATUS_CLASS[result.status], result.status));
+    if (i === 0) head.append(el("span", "latest-tag", "Latest visit. This sets the current status."));
+    li.append(head, el("div", "checks", checkResultsText(v)));
+    if (v.technician_note) li.append(el("div", "note", v.technician_note));
+    ol.append(li);
+  });
+  box.append(ol);
+  if (visits.length === 1) box.append(el("p", "only-visit", "This is the only visit on file."));
+
+  button.addEventListener("click", () => {
+    box.hidden = !box.hidden;
+    button.setAttribute("aria-expanded", String(!box.hidden));
+    button.textContent = box.hidden
+      ? `Show visit history (${visits.length} visit${visits.length === 1 ? "" : "s"})`
+      : "Hide visit history";
+  });
+  card.append(button, box);
+}
+
+// Kept so the "Print work list" button can use the latest results.
+let current = null;
+
 function render(reports, skipped, fileName) {
   const cranes = latestPerCrane(reports).map(r => ({ report: r, result: assess(r) }));
+  const history = historyPerCrane(reports);
   cranes.sort((a, b) =>
     STATUS_ORDER.indexOf(a.result.status) - STATUS_ORDER.indexOf(b.result.status) ||
     a.report.crane_id.localeCompare(b.report.crane_id, "en", { numeric: true }));
@@ -279,11 +378,17 @@ function render(reports, skipped, fileName) {
     }
     addRow(dl, "Next step", el("span", "next-step", result.nextStep));
     if (r.technician_note) addRow(dl, "Technician's note", el("span", "note", r.technician_note));
-    addRow(dl, "Check results", el("span", "checks",
-      Object.entries(CHECK_NAMES).map(([k, name]) => `${name}: ${r[k] || "missing"}`).join(" · ")));
+    addRow(dl, "Check results", el("span", "checks", checkResultsText(r)));
     card.append(dl);
+    buildHistory(card, history.get(r.crane_id));
     list.append(card);
   }
+
+  current = { cranes, fileName, newest };
+  const toDo = cranes.filter(c => c.result.status !== "OK").length;
+  const printButton = document.getElementById("printButton");
+  printButton.disabled = toDo === 0;
+  printButton.title = toDo === 0 ? "No cranes need action, so there is nothing to print." : "";
 
   if (skipped) {
     showMessage("notice", `${skipped} row${skipped > 1 ? "s were" : " was"} left out ` +
@@ -316,6 +421,61 @@ function setFilter(status) {
 document.querySelectorAll(".tile").forEach(tile =>
   tile.addEventListener("click", () => setFilter(tile.dataset.filter)));
 document.getElementById("showAllButton").addEventListener("click", () => setFilter(""));
+
+// ---------- Printable work list ----------
+
+// Builds a plain table of every Act now and Monitor crane, most urgent first,
+// whatever status box is selected. The status is always written out in words
+// and Act now rows get a thick black edge, so it reads correctly in black and white.
+function buildWorkList() {
+  const { cranes, fileName, newest } = current;
+  const toDo = cranes.filter(c => c.result.status !== "OK");   // already most urgent first
+  const section = document.getElementById("workList");
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map(n => String(n).padStart(2, "0")).join("-");
+
+  const table = el("table", "work-table");
+  const headRow = el("tr");
+  ["Status", "Crane ID", "Type", "Reason", "Next step"].forEach(t => headRow.append(el("th", "", t)));
+  const thead = el("thead");
+  thead.append(headRow);
+  table.append(thead);
+  const body = el("tbody");
+  for (const { report: r, result } of toDo) {
+    const tr = el("tr", STATUS_CLASS[result.status]);
+    let reason;
+    if (result.reasons.length === 1) reason = result.reasons[0];
+    else { reason = el("ul"); result.reasons.forEach(t => reason.append(el("li", "", t))); }
+    [el("span", "work-status", result.status.toUpperCase()), r.crane_id, r.crane_type,
+     reason, result.nextStep].forEach(c => {
+      const td = el("td");
+      if (typeof c === "string") td.textContent = c; else td.append(c);
+      tr.append(td);
+    });
+    body.append(tr);
+  }
+  table.append(body);
+
+  const count = s => toDo.filter(c => c.result.status === s).length;
+  section.replaceChildren(
+    el("h1", "", "Crane work list"),
+    el("p", "work-meta",
+      `Printed ${formatDate(today)}. Based on ${fileName}, newest report ${formatDate(newest)}. ` +
+      `${count("Act now")} Act now (stop using until fixed), ` +
+      `${count("Monitor")} Monitor (safe to use, check again soon). Most urgent first.`),
+    table);
+}
+
+function printWorkList() {
+  if (!current) return;
+  buildWorkList();
+  document.body.classList.add("print-worklist");
+  window.print();
+}
+// Back to the normal page after printing, so Cmd+P prints the normal page again.
+window.addEventListener("afterprint", () => document.body.classList.remove("print-worklist"));
+document.getElementById("printButton").addEventListener("click", printWorkList);
 
 // ---------- How this works ----------
 
